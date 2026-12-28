@@ -627,6 +627,9 @@ class App {
         if (active && this.zoomCoords) {
             args.push(`--x=${this.zoomCoords.x}`);
             args.push(`--y=${this.zoomCoords.y}`);
+        } else if (active) {
+            // No coordinates yet: the manager waits for the user's double-click.
+            this.ui.showNotification("Zoom: coordenadas não registradas. Dê um duplo clique no botão de compartilhar para registrar.");
         }
         this.ipc.setZoomSharing(active, args);
     }
