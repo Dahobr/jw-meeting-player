@@ -42,3 +42,6 @@ logs/
 .git_backup/
 .superpowers
 .worktrees/
+
+# Crash dumps written by Git Bash
+*.stackdump
