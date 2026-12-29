@@ -179,6 +179,7 @@ class EventHandler {
                 const parts = data.split(':')[1].split(',');
                 this.app.zoomCoords = { x: parseInt(parts[0]), y: parseInt(parts[1]) };
                 console.log('[EventHandler] >>> SAVED ZOOM COORDS:', this.app.zoomCoords);
+                this.ui.showNotification(`Zoom: coordenadas registradas (${this.app.zoomCoords.x}, ${this.app.zoomCoords.y}).`);
             }
         });
 

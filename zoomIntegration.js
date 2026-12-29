@@ -41,6 +41,7 @@ function startZoomSharing(mode, extraArgs = []) {
   console.log(`[Zoom] Starting C# Manager (Mode: ${mode}) Args: ${extraArgs.join(' ')}`);
   const spawnArgs = [`--mode=${mode}`, ...extraArgs];
   zoomProcess = spawn(ZOOM_MANAGER_PATH, spawnArgs);
+  zoomProcess.on('error', (err) => console.error('[Zoom] Failed to spawn C# Manager:', err));
 
   let buffer = '';
   zoomProcess.stdout.on('data', (data) => {
@@ -83,7 +84,11 @@ function stopZoomSharing(mode) {
 
   if (isSharing && mode !== 'off') {
     console.log(`[Zoom] Sending Alt+S to stop sharing (Last Mode: ${mode})...`);
-    spawn(ZOOM_MANAGER_PATH, ['--mode=semi']);
+    // "stop" only sends Alt+S and exits. Do not use "semi" here: without
+    // coordinates it installs a global mouse hook and waits for a double-click,
+    // leaving an orphaned process behind.
+    const stopProc = spawn(ZOOM_MANAGER_PATH, ['--mode=stop'], { stdio: 'ignore' });
+    stopProc.on('error', (err) => console.error('[Zoom] Failed to spawn stop process:', err));
   }
   isSharing = false;
 }
