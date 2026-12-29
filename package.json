@@ -12,6 +12,7 @@
     "appId": "com.jw.meeting-player",
     "icon": "jwmp-icon.png",
     "win": {
+      "icon": "jwmp-icon.ico",
       "target": [
         "nsis"
       ],
