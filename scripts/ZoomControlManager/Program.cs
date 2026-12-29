@@ -42,12 +42,37 @@ namespace ZoomControlManager
         [DllImport("gdi32.dll")]
         static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
 
+        [DllImport("gdi32.dll")]
+        static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int count);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
         private delegate IntPtr MouseHookDelegate(int nCode, IntPtr wParam, IntPtr lParam);
         private const int WH_MOUSE_LL = 14;
         private const int WM_LBUTTONDOWN = 0x0201;
 
         // Max time to wait for the user's double-click while capturing coordinates.
         private const int CAPTURE_TIMEOUT_MS = 180000;
+
+        // Per-channel tolerance when comparing two colors. Zoom's dark dialog (36,36,36) differs
+        // from a dark app background (22,31,40) by only 14, so this must stay small.
+        private const int COLOR_TOLERANCE = 8;
+        // Number of the 9 sampled points that must change to count as "dialog opened/closed".
+        private const int GRID_MIN_CHANGED = 5;
+        private const int GRID_STEP = 20;
 
         private static IntPtr hookId = IntPtr.Zero;
         private static DateTime lastClickTime = DateTime.MinValue;
@@ -196,7 +221,7 @@ namespace ZoomControlManager
             for (int i = 0; i < 200; i++)
             {
                 Thread.Sleep(500);
-                if (!ColorsAreClose(GetColorAt(capturedX, capturedY), capturedColor, 20))
+                if (!ColorsAreClose(GetColorAt(capturedX, capturedY), capturedColor, COLOR_TOLERANCE))
                 {
                     Console.WriteLine("[C#] COMPLETED");
                     Console.Out.Flush();
@@ -208,25 +233,50 @@ namespace ZoomControlManager
 
         static void MonitorShareFlow(int x, int y, string mode)
         {
-            Color initialColor = GetColorAt(x, y);
-            Log(string.Format("Share flow: initialColor={0} at {1},{2}", initialColor, x, y));
+            Color[] initialGrid = GetGridColors(x, y);
+            Log(string.Format("Share flow: initialColor={0} at {1},{2}", initialGrid[4], x, y));
+            LogEnvironment();
+            Log("Before Alt+S: " + DescribeForeground(x, y) + " " + DescribeArea(x, y));
             SendAltS();
 
-            bool opened = false;
-            for (int i = 0; i < 50; i++)
+            // Two independent signals that the share dialog opened:
+            //  "window": the foreground window belongs to Zoom and contains the target point
+            //  "color" : at least GRID_MIN_CHANGED of 9 sampled points changed noticeably
+            string openedBy = null;
+            Color[] openGrid = null;
+            int pollMs = 100;
+            int maxPolls = 100; // 10 seconds
+            for (int i = 0; i < maxPolls; i++)
             {
-                Thread.Sleep(200);
-                if (!ColorsAreClose(GetColorAt(x, y), initialColor, 20))
+                Thread.Sleep(pollMs);
+                string fgInfo;
+                if (IsZoomWindowAt(x, y, out fgInfo))
                 {
-                    opened = true;
-                    Log(string.Format("Dialog detected after ~{0}ms, color={1}", (i + 1) * 200, GetColorAt(x, y)));
+                    openedBy = "window";
+                    openGrid = GetGridColors(x, y);
+                    Log(string.Format("Dialog detected by WINDOW after ~{0}ms: {1}", (i + 1) * pollMs, fgInfo));
                     break;
+                }
+                Color[] grid = GetGridColors(x, y);
+                int changed = CountChanged(grid, initialGrid);
+                if (changed >= GRID_MIN_CHANGED)
+                {
+                    openedBy = "color";
+                    openGrid = grid;
+                    Log(string.Format("Dialog detected by COLOR after ~{0}ms: {1}/9 points changed, {2}",
+                        (i + 1) * pollMs, changed, fgInfo));
+                    break;
+                }
+                // Once per second, record what we see.
+                if (i % 10 == 9)
+                {
+                    Log(string.Format("Poll {0}ms: {1} changed={2}/9 {3}", (i + 1) * pollMs, fgInfo, changed, DescribeArea(x, y)));
                 }
             }
 
-            if (!opened)
+            if (openedBy == null)
             {
-                Log("Dialog NOT detected within 10s (no click performed). Current color=" + GetColorAt(x, y));
+                Log("Dialog NOT detected within 10s (no click performed). " + DescribeForeground(x, y) + " " + DescribeArea(x, y));
                 return;
             }
 
@@ -255,10 +305,22 @@ namespace ZoomControlManager
                 Console.Out.Flush();
             }
 
+            // The dialog is closed once the signal that detected it is gone. For the color
+            // signal the reference is the dialog's own color, not the (similar) background.
             for (int i = 0; i < 200; i++)
             {
                 Thread.Sleep(200);
-                if (ColorsAreClose(GetColorAt(x, y), initialColor, 20))
+                bool stillOpen;
+                if (openedBy == "window")
+                {
+                    string ignored;
+                    stillOpen = IsZoomWindowAt(x, y, out ignored);
+                }
+                else
+                {
+                    stillOpen = CountChanged(GetGridColors(x, y), openGrid) < GRID_MIN_CHANGED;
+                }
+                if (!stillOpen)
                 {
                     if (mode == "semi")
                     {
@@ -283,6 +345,141 @@ namespace ZoomControlManager
             byte g = (byte)((pixel & 0x0000FF00) >> 8);
             byte b = (byte)((pixel & 0x00FF0000) >> 16);
             return Color.FromArgb(r, g, b);
+        }
+
+        // ---- Detection helpers ----
+
+        // Colors of a 3x3 grid (GRID_STEP px apart) centered on the point; index 4 is the center.
+        static Color[] GetGridColors(int x, int y)
+        {
+            var result = new Color[9];
+            IntPtr hdc = GetDC(IntPtr.Zero);
+            try
+            {
+                int k = 0;
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        uint pixel = GetPixel(hdc, x + dx * GRID_STEP, y + dy * GRID_STEP);
+                        result[k++] = Color.FromArgb((byte)(pixel & 0xFF), (byte)((pixel >> 8) & 0xFF), (byte)((pixel >> 16) & 0xFF));
+                    }
+                }
+            }
+            finally
+            {
+                ReleaseDC(IntPtr.Zero, hdc);
+            }
+            return result;
+        }
+
+        static int CountChanged(Color[] current, Color[] reference)
+        {
+            int changed = 0;
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (!ColorsAreClose(current[i], reference[i], COLOR_TOLERANCE)) changed++;
+            }
+            return changed;
+        }
+
+        // True when the foreground window belongs to a Zoom process and contains (x, y).
+        // The process name is used instead of the (localized) window title.
+        static bool IsZoomWindowAt(int x, int y, out string info)
+        {
+            info = "";
+            try
+            {
+                IntPtr h = GetForegroundWindow();
+                if (h == IntPtr.Zero)
+                {
+                    info = "fg=none";
+                    return false;
+                }
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                string proc = "?";
+                try { proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+
+                RECT r;
+                bool hasRect = GetWindowRect(h, out r);
+                bool inside = hasRect && x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom;
+                var sb = new System.Text.StringBuilder(256);
+                GetWindowText(h, sb, sb.Capacity);
+                info = string.Format("fg proc={0} title=\"{1}\" rect=[{2},{3},{4},{5}] inside={6}",
+                    proc, sb, r.Left, r.Top, r.Right, r.Bottom, inside);
+                return inside && proc.StartsWith("Zoom", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                info = "fg error: " + ex.Message;
+                return false;
+            }
+        }
+
+        static string DescribeForeground(int x, int y)
+        {
+            string info;
+            IsZoomWindowAt(x, y, out info);
+            return info;
+        }
+
+        // ---- Diagnostics helpers ----
+
+        static string GetForegroundTitle()
+        {
+            try
+            {
+                var sb = new System.Text.StringBuilder(256);
+                GetWindowText(GetForegroundWindow(), sb, sb.Capacity);
+                return sb.ToString();
+            }
+            catch (Exception ex)
+            {
+                return "(error: " + ex.Message + ")";
+            }
+        }
+
+        // Colors at the point and at four points 12px away, as "R,G,B" values.
+        static string DescribeArea(int x, int y)
+        {
+            int[,] offsets = { { 0, 0 }, { -12, 0 }, { 12, 0 }, { 0, -12 }, { 0, 12 } };
+            var parts = new List<string>();
+            for (int i = 0; i < offsets.GetLength(0); i++)
+            {
+                Color c = GetColorAt(x + offsets[i, 0], y + offsets[i, 1]);
+                parts.Add(string.Format("({0},{1})={2},{3},{4}", offsets[i, 0], offsets[i, 1], c.R, c.G, c.B));
+            }
+            return "area[" + string.Join(" ", parts.ToArray()) + "]";
+        }
+
+        // Logs display scaling. If the desktop size differs from the DC size, this
+        // process is DPI-virtualized and pixel coordinates may not match the screen.
+        static void LogEnvironment()
+        {
+            try
+            {
+                IntPtr hdc = GetDC(IntPtr.Zero);
+                int horzRes = GetDeviceCaps(hdc, 8);          // HORZRES
+                int vertRes = GetDeviceCaps(hdc, 10);         // VERTRES
+                int desktopH = GetDeviceCaps(hdc, 118);       // DESKTOPHORZRES
+                int desktopV = GetDeviceCaps(hdc, 117);       // DESKTOPVERTRES
+                int dpi = GetDeviceCaps(hdc, 88);             // LOGPIXELSX
+                ReleaseDC(IntPtr.Zero, hdc);
+
+                var screens = new List<string>();
+                foreach (Screen s in Screen.AllScreens)
+                {
+                    screens.Add(string.Format("{0}x{1}@{2},{3}{4}", s.Bounds.Width, s.Bounds.Height,
+                        s.Bounds.X, s.Bounds.Y, s.Primary ? "(primary)" : ""));
+                }
+                Log(string.Format("Env: DC={0}x{1} desktop={2}x{3} dpi={4} screens=[{5}]",
+                    horzRes, vertRes, desktopH, desktopV, dpi, string.Join(" ", screens.ToArray())));
+            }
+            catch (Exception ex)
+            {
+                Log("LogEnvironment error: " + ex.Message);
+            }
         }
 
         static void SendAltS()
