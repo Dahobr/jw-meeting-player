@@ -12,6 +12,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Sync WinGet fork with upstream
+        # wingetcreate needs the fork (Dahobr/winget-pkgs) to be up to date. After a long gap
+        # between releases its own sync failed, so sync it first. Never fail the run here.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        run: gh repo sync Dahobr/winget-pkgs --force
+
       - name: Submit PR to WinGet
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,8 +69,18 @@ jobs:
           Write-Host "Using URL: $assetUrl"
           Write-Host "Using URL Arg: $urlArg"
 
-          # WinGetCreateのインストール
-          winget install --id Microsoft.WingetCreate --accept-source-agreements --accept-package-agreements
+          # WinGetCreateのインストール（ランナー側の一時的な失敗に備えて最大3回試行）
+          $installed = $false
+          for ($i = 1; $i -le 3; $i++) {
+              winget install --id Microsoft.WingetCreate --accept-source-agreements --accept-package-agreements
+              if (Get-Command wingetcreate -ErrorAction SilentlyContinue) { $installed = $true; break }
+              Write-Host "wingetcreate is not available after install attempt $i, retrying..."
+              Start-Sleep -Seconds (10 * $i)
+          }
+          if (-not $installed) {
+              Write-Error "Could not install wingetcreate."
+              exit 1
+          }
 
           # 更新とPR送信
           wingetcreate update Dahobr.JWMeetingPlayer `
