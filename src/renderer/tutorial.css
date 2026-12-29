@@ -209,3 +209,15 @@ label {
     color: #856404;
     font-size: 0.95rem;
 }
+
+/* Yearly "Texto do Ano" reminder */
+.toc-link.toc-highlight {
+    color: #e74c3c;
+    font-weight: 700;
+}
+
+.tutorial-alert {
+    color: #e74c3c;
+    font-weight: 700;
+    font-size: 1.1rem;
+}

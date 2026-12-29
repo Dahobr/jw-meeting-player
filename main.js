@@ -38,6 +38,7 @@ const updateManager = require('./src/main/updateManager');
 const siteViewManager = require('./src/main/siteViewManager');
 const shareManager = require('./src/main/shareManager');
 const menuManager = require('./src/main/menuManager');
+const { decideTutorialLaunch } = require('./src/main/tutorialLauncher');
 const { setupZoomIntegration } = require('./zoomIntegration');
 
 let mainWindow;
@@ -78,20 +79,18 @@ function createMainWindow() {
     // mainWindow.webContents.openDevTools();
     mainWindow.setMenuBarVisibility(false); // Hide menu bar by default
 
-    // Auto-open tutorial
-    mainWindow.webContents.once('did-finish-load', () => {
-        if (storageManager.config.tutorialSkipped) {
-            console.log('[Main] Tutorial skipped based on config.');
-            return;
-        }
-
+    /**
+     * Opens the tutorial window.
+     * @param {'normal'|'yearly'} mode - "yearly" opens directly on the "Texto do Ano" page.
+     */
+    function openTutorialWindow(mode = 'normal') {
         const bounds = mainWindow.getBounds();
         const tutorialWidth = Math.floor(bounds.width * 0.7);
         const tutorialHeight = Math.floor(bounds.height * 0.7);
         const x = bounds.x + Math.floor((bounds.width - tutorialWidth) / 2);
         const y = bounds.y + Math.floor((bounds.height - tutorialHeight) / 2);
 
-        let tutorialWindow = new BrowserWindow({
+        const tutorialWindow = new BrowserWindow({
             parent: mainWindow,
             width: tutorialWidth,
             height: tutorialHeight,
@@ -103,7 +102,29 @@ function createMainWindow() {
                 enableRemoteModule: false,
             },
         });
-        tutorialWindow.loadFile('src/renderer/tutorial.html');
+        tutorialWindow.loadFile('src/renderer/tutorial.html', { query: { mode } });
+    }
+
+    // Auto-open tutorial (once per year on the "Texto do Ano" page, or the normal tutorial)
+    mainWindow.webContents.once('did-finish-load', () => {
+        const currentYear = new Date().getFullYear();
+        const decision = decideTutorialLaunch({
+            tutorialSkipped: !!storageManager.config.tutorialSkipped,
+            noticeYear: storageManager.config.yearVerseNoticeYear,
+            currentYear
+        });
+
+        if (decision.recordYear) {
+            storageManager.config.yearVerseNoticeYear = currentYear;
+            storageManager.saveConfig();
+        }
+
+        if (!decision.open) {
+            console.log('[Main] Tutorial skipped based on config.');
+            return;
+        }
+        console.log(`[Main] Opening tutorial (mode: ${decision.mode})`);
+        openTutorialWindow(decision.mode);
     });
 
     // Initialize SiteView and ContextMenu
@@ -132,26 +153,7 @@ function createMainWindow() {
 
     // Tutorial Window
     ipcMain.handle('show-tutorial', () => {
-        const bounds = mainWindow.getBounds();
-        const tutorialWidth = Math.floor(bounds.width * 0.7);
-        const tutorialHeight = Math.floor(bounds.height * 0.7);
-        const x = bounds.x + Math.floor((bounds.width - tutorialWidth) / 2);
-        const y = bounds.y + Math.floor((bounds.height - tutorialHeight) / 2);
-
-        let tutorialWindow = new BrowserWindow({
-            parent: mainWindow,
-            width: tutorialWidth,
-            height: tutorialHeight,
-            x: x,
-            y: y,
-            webPreferences: {
-                preload: path.join(__dirname, 'preload.js'),
-                contextIsolation: true,
-                enableRemoteModule: false,
-            },
-        });
-        tutorialWindow.loadFile('src/renderer/tutorial.html');
-        // tutorialWindow.webContents.openDevTools();
+        openTutorialWindow('normal');
         return { success: true };
     });
 

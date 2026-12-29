@@ -15,6 +15,27 @@ const tutorialManager = {
         },
         {
             id: 1,
+            title: "Texto do Ano",
+            description: "Aprenda a trocar a imagem do <b>Texto do Ano</b> exibida na tela de espera do segundo monitor. Faça isso no início de cada ano.",
+            steps: [
+                {
+                    title: "Atualizar o Texto do Ano",
+                    content: `<p>No início de cada ano, troque a imagem do Texto do Ano:</p>
+                              <ol style="text-align: left; padding-left: 20px; margin-top: 10px;">
+                                <li style="margin-bottom: 10px;">Abra o <b>JW Library</b> e ative a <b>Segunda tela</b>, para que o Texto do Ano apareça no segundo monitor.</li>
+                                <li style="margin-bottom: 10px;">Pressione as teclas <b>Windows + PrtScn</b> ao mesmo tempo. A captura é salva em <b>Imagens › Capturas de tela</b>.</li>
+                                <li style="margin-bottom: 10px;">Abra a imagem e recorte <b>somente a área do Texto do Ano, sem margens</b>. Salve com um nome fácil de identificar, por exemplo <b>Texto do ano (2027)</b>.</li>
+                                <li style="margin-bottom: 10px;">Clique no botão abaixo e coloque a imagem na pasta que será aberta.</li>
+                              </ol>
+                              <button id="btn-year-verse-folder" class="tutorial-btn">Abrir pasta do Texto do Ano</button>
+                              <p style="margin-top: 15px;">Mantenha <b>apenas uma imagem</b> na pasta. Se houver mais de uma, o aplicativo usa a mais recente.</p>
+                              <p class="tutorial-note">Depois, você pode abrir esta pasta a qualquer momento em <b>☰ › Texto do Ano</b>.</p>`,
+                    action: null
+                }
+            ]
+        },
+        {
+            id: 2,
             title: "Integração com o Zoom",
             description: "O aplicativo oferece três formas de interagir com o Zoom. Para que a automação funcione, precisamos também ajustar algumas configurações no próprio Zoom.",
             steps: [
@@ -34,13 +55,13 @@ const tutorialManager = {
                               <p>1. Clique no botão abaixo para abrir as configurações do Zoom:</p>
                               <button id="btn-zoom-settings" class="tutorial-btn">Abrir Configurações do Zoom</button>
                               <p style="margin-top: 15px;">2. No menu lateral esquerdo, entre em <b>Atalhos do Teclado</b>. Em seguida, localize <b>'Iniciar/interromper compartilhamento de tela'</b> e marque o <b>Alt+S</b> como <b>'Atalho Global'</b>.</p>
-                              <p class="tutorial-note">Lembre-se: esta configuração é necessária apenas uma vez. O primeiro compartilhamento deve ser feito manualmente, mas a partir da segunda vez, será automático. Consulte a seção <a href="#" class="toc-link" data-section="3">Controle de Apresentação</a> para mais detalhes.</p>`, 
+                              <p class="tutorial-note">Lembre-se: esta configuração é necessária apenas uma vez. O primeiro compartilhamento deve ser feito manualmente, mas a partir da segunda vez, será automático. Consulte a seção <a href="#" class="toc-link" data-section="4">Controle de Apresentação</a> para mais detalhes.</p>`, 
                     action: null 
                 }
             ]
         },
         {
-            id: 2,
+            id: 3,
             title: "Criação de Playlists",
             description: "Aprenda a organizar suas reuniões criando listas personalizadas e importando os arquivos necessários para a exibição.",
             steps: [
@@ -75,7 +96,7 @@ const tutorialManager = {
                 ]
                 },
         {
-            id: 3,
+            id: 4,
             title: "Controle de Apresentação",
             description: "Aprenda como controlar a exibição dos conteúdos durante a sua reunião.",
             steps: [
@@ -110,7 +131,7 @@ const tutorialManager = {
             ]
         },
         {
-            id: 4,
+            id: 5,
             title: "Dicas e Soluções",
             description: "Solucione problemas comuns e otimize o uso do player com estas dicas práticas.",
             steps: [
@@ -151,6 +172,12 @@ const tutorialManager = {
 
     currentSectionIdx: 0,
     currentStepIdx: -1,
+
+    // Id of the "Texto do Ano" section.
+    YEAR_VERSE_SECTION_ID: 1,
+    // True when opened by the yearly reminder: starts on the "Texto do Ano" page and
+    // highlights it in red.
+    highlightYear: false,
 
     init: async () => {
         tutorialManager.elements = {
@@ -206,6 +233,8 @@ const tutorialManager = {
                     warnEl.textContent = 'Zoom não detectado ou botão de configurações não encontrado. O Zoom pode demorar alguns segundos para abrir as configurações. Por favor, aguarde um momento e tente novamente caso a janela não abra.';
                     warnEl.style.display = 'block';
                 }
+            } else if (e.target && e.target.id === 'btn-year-verse-folder') {
+                window.electronAPI.openYearVerseFolder();
             } else if (e.target && e.target.classList.contains('toc-link')) {
                 e.preventDefault();
                 const sectionId = parseInt(e.target.dataset.section);
@@ -217,6 +246,16 @@ const tutorialManager = {
             }
         });
         
+        // Yearly reminder: open directly on the "Texto do Ano" page.
+        if (new URLSearchParams(window.location.search).get('mode') === 'yearly') {
+            const idx = tutorialManager.sections.findIndex(s => s.id === tutorialManager.YEAR_VERSE_SECTION_ID);
+            if (idx !== -1) {
+                tutorialManager.highlightYear = true;
+                tutorialManager.currentSectionIdx = idx;
+                tutorialManager.currentStepIdx = 0;
+            }
+        }
+
         tutorialManager.render();
     },
 
@@ -248,9 +287,12 @@ const tutorialManager = {
                 let tocHtml = `<div class="tutorial-toc">
                     <h3>Sumário:</h3>
                     <ul>
-                        ${tutorialManager.sections.slice(1).map(s => `
-                            <li><a href="#" class="toc-link" data-section="${s.id}">${s.id}. ${s.title}</a></li>
-                        `).join('')}
+                        ${tutorialManager.sections.slice(1).map(s => {
+                            const highlight = tutorialManager.highlightYear && s.id === tutorialManager.YEAR_VERSE_SECTION_ID;
+                            return `
+                            <li><a href="#" class="toc-link${highlight ? ' toc-highlight' : ''}" data-section="${s.id}">${s.id}. ${s.title}</a></li>
+                        `;
+                        }).join('')}
                     </ul>
                 </div>`;
                 el.content.innerHTML = section.description + tocHtml;
@@ -271,7 +313,10 @@ const tutorialManager = {
         } else {
             const step = section.steps[tutorialManager.currentStepIdx];
             el.title.innerHTML = `${section.id}.${tutorialManager.currentStepIdx + 1} ${step.title}`;
-            el.content.innerHTML = step.content;
+            const yearAlert = (tutorialManager.highlightYear && section.id === tutorialManager.YEAR_VERSE_SECTION_ID)
+                ? `<p class="tutorial-alert">Novo ano: atualize o Texto do Ano.</p>`
+                : '';
+            el.content.innerHTML = yearAlert + step.content;
         }
 
         el.btnPrev.classList.toggle('hidden', isFirstScreen);
