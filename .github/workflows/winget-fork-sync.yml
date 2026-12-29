@@ -1,0 +1,18 @@
+name: Sync WinGet Fork
+
+# Keeps the fork Dahobr/winget-pkgs close to microsoft/winget-pkgs so that the
+# WinGet submission (winget-update.yml) does not hit a huge gap after a long
+# time without releases.
+on:
+  schedule:
+    - cron: '0 6 * * 1' # every Monday, 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync Dahobr/winget-pkgs with upstream
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        run: gh repo sync Dahobr/winget-pkgs --force
