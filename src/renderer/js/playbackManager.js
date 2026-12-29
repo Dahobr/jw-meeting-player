@@ -66,12 +66,29 @@ class PlaybackManager {
     }
 
     /**
+     * Remembers which playlist the item being played belongs to (used by the
+     * close reminder). Prefers the active playlist, then searches the others.
+     * @param {Object} item - The media item being played.
+     * @private
+     */
+    _recordPlayedPlaylist(item) {
+        const { playlists, currentPlaylistId } = this.store.getState();
+        const contains = (id) => !!playlists[id] && playlists[id].items.some(i => i && i.id === item.id);
+
+        let ownerId = currentPlaylistId;
+        if (item.id && !contains(currentPlaylistId)) {
+            ownerId = Object.keys(playlists).find(contains) || currentPlaylistId;
+        }
+        if (ownerId) this.app.playedPlaylistIds.add(ownerId);
+    }
+
+    /**
      * Plays the specified media item.
      * @param {Object} item - The media item to play.
      */
     playMedia(item) {
         console.log(`[PlaybackManager] playMedia called for: ${item.title || item.filename}`);
-        this.app.hasPlayedAnything = true;
+        this._recordPlayedPlaylist(item);
         this.app.currentMedia = item;
         this.app.standbyItemId = null;
         

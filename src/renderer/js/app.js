@@ -29,7 +29,8 @@ class App {
         this.pendingCanPlayListener = null; 
         this.zoomCoords = null;
         this.lastStagedItemPerPlaylist = {};
-        this.hasPlayedAnything = false;
+        // Ids of playlists played in this session (they may be deleted later).
+        this.playedPlaylistIds = new Set();
         this.lastPlaylistId = null;
     }
 
@@ -71,23 +72,12 @@ class App {
      * Displays a reminder to create a new playlist if conditions are met.
      */
     async handleConfirmClose() {
-        const { playlists, currentPlaylistId } = this.store.getState();
+        const { playlists } = this.store.getState();
         const playlistIds = Object.keys(playlists);
-        
-        // Sort IDs by timestamp to ensure we get the latest one
-        const sortedIds = playlistIds.sort((a, b) => {
-            const timeA = parseInt(a.replace('playlist-', ''));
-            const timeB = parseInt(b.replace('playlist-', ''));
-            return timeA - timeB;
-        });
-        const lastPlaylistId = sortedIds[sortedIds.length - 1];
-        
-        // Reminder condition:
-        // - If played anything: Remind only if viewing the latest playlist.
-        // - If NOT played anything: Remind if there is 1 or fewer playlists.
-        const shouldRemind = this.hasPlayedAnything 
-            ? (currentPlaylistId === lastPlaylistId)
-            : (playlistIds.length <= 1);
+
+        // Remind only when no playlist newer than the played one exists
+        // (i.e. nothing is prepared for the next meeting yet).
+        const shouldRemind = CloseReminder.shouldRemind(playlistIds, [...this.playedPlaylistIds]);
 
         if (shouldRemind) {
             const confirmed = await this.showCustomConfirm('Deseja criar uma nova playlist para a próxima reunião antes de sair?');
