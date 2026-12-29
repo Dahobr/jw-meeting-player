@@ -27,7 +27,9 @@ class StorageManager {
         this.config = {
             yearVersePath: null,
             zoomMode: 'off',
-            tutorialSkipped: false
+            tutorialSkipped: false,
+            // Year for which the "Texto do Ano" tutorial page was last shown at startup.
+            yearVerseNoticeYear: null
         };
         
         this.loadConfig();
@@ -61,8 +63,6 @@ class StorageManager {
             console.log('[StorageManager] Already initialized. Skipping.');
             return;
         }
-
-        this.importYearVerseImage();
 
         console.log('[StorageManager] Initializing IPC Handlers...');
         
@@ -125,10 +125,9 @@ class StorageManager {
             return this.config.yearVersePath;
         });
 
+        // Same source as the main window's standby image: the newest image in the
+        // "Texto do Ano" folder. (A stale config.yearVersePath must not override it.)
         ipcMain.handle('load-year-verse-image-path', () => {
-            if (this.config.yearVersePath && fs.existsSync(this.config.yearVersePath)) {
-                return this.config.yearVersePath;
-            }
             return this.getYearVerseImage();
         });
 
@@ -144,22 +143,6 @@ class StorageManager {
         
         this.initialized = true;
         console.log('[StorageManager] All IPC Handlers registered successfully.');
-    }
-
-    importYearVerseImage() {
-        const assetsDir = path.join(app.getAppPath(), 'assets');
-        const fileName = 'texto do ano 2026.png';
-        const sourcePath = path.join(assetsDir, fileName);
-        const destPath = path.join(this.yearVerseDir, fileName);
-
-        if (fs.existsSync(sourcePath) && !fs.existsSync(destPath)) {
-            try {
-                fs.copyFileSync(sourcePath, destPath);
-                console.log(`[StorageManager] Auto-imported year verse image to: ${destPath}`);
-            } catch (err) {
-                console.error(`[StorageManager] Failed to auto-import image: ${err.message}`);
-            }
-        }
     }
 
     loadConfig() {
@@ -195,12 +178,34 @@ class StorageManager {
         return null;
     }
 
+    /**
+     * Returns the newest image in a directory, or null if there is none.
+     * "Newest" uses the later of the modified and created times: copying a file in
+     * Explorer keeps its modified time but sets a new created time, so a freshly
+     * copied older file still counts as new. Ties are broken by file name.
+     */
     _findImageInDir(dirPath) {
         if (!fs.existsSync(dirPath)) return null;
-        const files = fs.readdirSync(dirPath);
         const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'];
-        const imageFile = files.find(file => imageExtensions.includes(path.extname(file).toLowerCase()));
-        return imageFile ? path.join(dirPath, imageFile) : null;
+
+        let newest = null;
+        for (const file of fs.readdirSync(dirPath)) {
+            if (!imageExtensions.includes(path.extname(file).toLowerCase())) continue;
+            const fullPath = path.join(dirPath, file);
+            let stat;
+            try {
+                stat = fs.statSync(fullPath);
+            } catch (err) {
+                continue;
+            }
+            if (!stat.isFile()) continue;
+
+            const time = Math.max(stat.mtimeMs, stat.birthtimeMs || 0);
+            if (!newest || time > newest.time || (time === newest.time && file > newest.file)) {
+                newest = { file, time };
+            }
+        }
+        return newest ? path.join(dirPath, newest.file) : null;
     }
 
     savePlaylists(data) {
